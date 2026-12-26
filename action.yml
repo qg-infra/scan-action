@@ -1,0 +1,32 @@
+# QG Infra crypto policy check for GitHub Actions: https://github.com/qg-infra/scan-action
+# Source code never leaves the runner: only the findings (algorithm, rule, file, line) are uploaded, and only when upload is "true".
+name: QG crypto policy
+description: Find cryptography in your code and check it against your QG Infra crypto policy.
+author: QG Infra
+branding: { icon: shield, color: blue }
+inputs:
+  token: { description: "QG Infra inventory API token (qgi_...)", required: true }
+  path: { description: "Folder to scan", default: "." }
+  policy: { description: "Policy file path, or 'server' for the policy saved on your inventory page", default: "server" }
+  fail-on: { description: "Also fail on findings at or above: critical, high, medium, low (empty = policy decides)", default: "" }
+  upload: { description: "Upload the findings to your crypto inventory", default: "true" }
+  sarif: { description: "Write SARIF to this file (for github/codeql-action/upload-sarif)", default: "qg-results.sarif" }
+  server: { description: "QG Infra address", default: "https://qginfra.com" }
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env: { QG_TOKEN: "${{ inputs.token }}", QG_SERVER: "${{ inputs.server }}" }
+      run: |
+        set -euo pipefail
+        case "$(uname -m)" in x86_64) a=amd64;; aarch64|arm64) a=arm64;; *) echo "unsupported CPU"; exit 1;; esac
+        curl -fsSL -H "Authorization: Bearer $QG_TOKEN" "$QG_SERVER/api/v1/scanner/qg-scan-linux-$a" -o "$RUNNER_TEMP/qg-scan"
+        chmod +x "$RUNNER_TEMP/qg-scan"
+    - shell: bash
+      env: { QG_TOKEN: "${{ inputs.token }}" }
+      run: |
+        args=(-code "${{ inputs.path }}" -out "$RUNNER_TEMP/qg-cbom.json" -server "${{ inputs.server }}" -sarif "${{ inputs.sarif }}")
+        [ -n "${{ inputs.policy }}" ] && args+=(-policy "${{ inputs.policy }}")
+        [ -n "${{ inputs.fail-on }}" ] && args+=(-fail-on "${{ inputs.fail-on }}")
+        [ "${{ inputs.upload }}" = "true" ] && args+=(-upload -scope "code:${GITHUB_REPOSITORY}")
+        "$RUNNER_TEMP/qg-scan" "${args[@]}"
